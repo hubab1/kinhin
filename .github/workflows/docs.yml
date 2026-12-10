@@ -39,17 +39,9 @@ jobs:
     if: >-
       (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
       && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    # Deploys run on kinhin's own Apple-container pool (`kinhin-container` is its exclusive marker). Pull requests
-    # build on a pooled Blacksmith runner instead, so no PR code ever reaches that pool or the Cloudflare secrets.
-    # 8 vCPU / 160 GB: a pull request builds the current site and every release snapshot, then serves both to Playwright.
-    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-8vcpu-ubuntu-2404' || 'kinhin-container' }}
+    # Pull requests build and test the current site and every release snapshot.
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubicloud-standard-8' || 'ubicloud-standard-4' }}
     steps:
-      - name: Check toolchain
-        # The per-tag worktrees need git (Node comes from setup-node below). Fail with the fix instead of
-        # "command not found" after a long build.
-        run: |
-          git --version || { echo "::error::git is missing in the container image; re-bake it with kinhin image prepare --container"; exit 1; }
-
       # Where this run deploys: `develop` pushes go to dev.kinhin.dev, `main`, a finished Release and a manual run of
       # "production" go to kinhin.dev, a manual run defaults to dev, and pull requests deploy nowhere.
       - name: Choose the deploy target
@@ -107,7 +99,6 @@ jobs:
         run: |
           out=website/public/appcast.xml
           # A failed query is not "no appcast": deploying then would drop the live feed on a transient API error.
-          # The kinhin-container image has no gh, so query the REST API with curl.
           if ! release=$(curl -fsSL --retry 3 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             https://api.github.com/repos/RabinApps/kinhin/releases/latest); then
             echo "::error::could not query the latest release's assets; not deploying without the feed"
@@ -236,7 +227,7 @@ jobs:
   # requests run it inside the `site` job above, against the Worker that job already built.
   e2e:
     if: github.event_name == 'push' && github.ref_name == 'develop'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubicloud-standard-4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,8 +243,7 @@ jobs:
         working-directory: website
         run: npm ci
 
-      # Blacksmith's colocated cache backs actions/cache automatically: this keeps the ~170 MB Chromium build
-      # out of the `develop` path after the first run, keyed on the lockfile so a Playwright bump refreshes it.
+      # The lockfile refreshes the cached browser when the Playwright version changes.
       - name: Cache Playwright browsers
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
